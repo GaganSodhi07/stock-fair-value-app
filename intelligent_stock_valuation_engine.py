@@ -15,6 +15,8 @@ import pandas as pd
 import warnings
 import re
 
+import fmp_provider
+
 from concurrent.futures import ThreadPoolExecutor
 
 warnings.filterwarnings("ignore")
@@ -283,6 +285,11 @@ def classify_company(info, symbol):
 # ============================================================
 
 def load_company(symbol, config):
+
+    # Cloud data-provider adapter only; all valuation formulas remain unchanged.
+    if fmp_provider.configured():
+        return fmp_provider.load_original_engine(symbol, config)
+
 
     stock = yf.Ticker(symbol)
     info = stock.get_info()
@@ -1224,6 +1231,12 @@ def fetch_peer_info(symbol):
 
 
 def peer_multiples(data, config):
+
+    # Yahoo peer endpoints are inaccessible when its Cloud IP is rate-limited.
+    # Do not silently mix incompatible data sources or fabricate peers.
+    if fmp_provider.configured():
+        return {}
+
 
     candidates = discover_peers(
         data,
