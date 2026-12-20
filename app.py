@@ -24,6 +24,20 @@ except Exception:
 if _api_key:
     os.environ["FMP_API_KEY"] = str(_api_key)
 
+try:
+    _indian_key = st.secrets.get("INDIANAPI_KEY", "")
+except Exception:
+    _indian_key = ""
+if _indian_key:
+    os.environ["INDIANAPI_KEY"] = str(_indian_key)
+
+try:
+    _indian_base = st.secrets.get("INDIANAPI_BASE_URL", "")
+except Exception:
+    _indian_base = ""
+if _indian_base:
+    os.environ["INDIANAPI_BASE_URL"] = str(_indian_base)
+
 st.title("Stock Fair Value")
 st.caption("Original Intelligent Stock Valuation Engine · Sector-adaptive, 10-year valuation model")
 
@@ -48,7 +62,14 @@ if submitted:
                 st.session_state.pop("valuation_result", None)
                 st.error("Could not calculate fair value.")
                 message = str(exc)
-                if "FMP_PLAN_RESTRICTED" in message or "HTTP 402" in message:
+                if "IndianAPI" in message:
+                    st.info(
+                        "IndianAPI did not provide the required verified data. "
+                        "Check the IndianAPI plan host, key permissions, ticker match "
+                        "and whether annual statements are available. No fair value is "
+                        "generated from partial or mismatched data."
+                    )
+                elif "FMP_PLAN_RESTRICTED" in message or "HTTP 402" in message:
                     st.info(
                         "Your FMP API key is configured, but your subscription does not "
                         "include this stock or financial-data endpoint (HTTP 402: Payment Required). "
@@ -81,6 +102,7 @@ if "valuation_result" in st.session_state:
     price = float(r["current_price"])
     st.subheader(name)
     st.caption(f"{r['ticker']} · {r['category']}")
+    st.caption("Financial data: " + r.get("data_source", "External provider"))
     left, right = st.columns(2)
     left.metric("Estimated fair value", f"{currency}{fair:,.2f}")
     right.metric("Provider's current price", f"{currency}{price:,.2f}")
