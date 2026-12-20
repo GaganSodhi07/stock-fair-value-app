@@ -16,6 +16,7 @@ import warnings
 import re
 
 import fmp_provider
+import indianapi_provider
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -285,6 +286,9 @@ def classify_company(info, symbol):
 # ============================================================
 
 def load_company(symbol, config):
+
+    if config.get("region") == "in" and indianapi_provider.configured():
+        return indianapi_provider.load_original_engine(symbol, config)
 
     # Cloud data-provider adapter only; all valuation formulas remain unchanged.
     if fmp_provider.configured():
@@ -1231,6 +1235,9 @@ def fetch_peer_info(symbol):
 
 
 def peer_multiples(data, config):
+    if indianapi_provider.configured() and data.get("__data_source", "").startswith("IndianAPI"):
+        return data.get("__indian_api_peer_multiples", {})
+
 
     # Yahoo peer endpoints are inaccessible when its Cloud IP is rate-limited.
     # Do not silently mix incompatible data sources or fabricate peers.
@@ -1670,7 +1677,8 @@ def valuation_engine(market, ticker):
         "fair_value": fair_value,
         "methods": methods,
         "wacc": wacc,
-        "cost_of_equity": cost_of_equity
+        "cost_of_equity": cost_of_equity,
+        "data_source": data.get("__data_source", "Yahoo Finance or FMP")
     }
 
 
