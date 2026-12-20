@@ -247,15 +247,42 @@ def load_original_engine(symbol, config):
             if isinstance(p, dict) and clean_name(p.get("companyName")) == clean_name(payload.get("companyName")):
                 cap = numeric(p.get("marketCap"))
                 break
-    if cap is None or cap <= 0:
-        raise ValueError(
-            "IndianAPI market capitalization (₹ crore) unavailable; "
-            "cannot obtain defensible shares outstanding."
+    # The /stock response sometimes omits stockDetailsReusableData, but the
+    # annual BAL statement provides TotalCommonSharesOutstanding (crore shares).
+    # Use the latest such figure when it is available; do not infer a missing
+    # market cap from unrelated peer-company records.
+    annual_shares = None
+    financials = payload.get("financials") or []
+    for period in sorted(
+        (v for v in financials if isinstance(v, dict) and str(v.get("Type", "")).lower() == "annual"),
+        key=lambda item: str(item.get("EndDate") or ""),
+        reverse=True,
+    ):
+        annual_shares = get(
+            entries((period.get("stockFinancialMap") or {}).get("BAL")),
+            "TotalCommonSharesOutstanding",
         )
+        if annual_shares is not None and annual_shares > 0:
+            break
 
-    shares = cap / price   # crore shares; financials and market cap are both ₹ crore.
+    if annual_shares is not None and annual_shares > 0:
+        shares = annual_shares
+    elif cap is not None and cap > 0:
+        shares = cap / price  # Crore shares; market cap is INR crore.
+    else:
+        raise ValueError(
+            "IndianAPI provided neither a usable total common share count "
+            "nor a company market capitalization. Cannot price a share safely."
+        )
     if shares <= 0 or not np.isfinite(shares):
-        raise ValueError("Invalid market cap/share-price conversion.")
+        raise ValueError("Invalid reported share count.")
+    if cap is None:
+        cap = shares * price
+    elif abs(cap / (shares * price) - 1) > 0.25:
+        raise ValueError(
+            "IndianAPI company market capitalization and reported common shares disagree "
+            "by over 25%; possible corporate actions or stale fundamentals."
+        )
     # Integrity check against independently reported share counts when available.
     for peer in peers:
         if isinstance(peer, dict) and clean_name(peer.get("companyName")) == clean_name(payload.get("companyName")):
