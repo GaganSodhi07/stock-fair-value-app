@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 import re
 from typing import Any
 
+import fmp_provider
+
 import numpy as np
 import pandas as pd
 import yfinance as yf
@@ -95,6 +97,7 @@ class Snapshot:
     latest_income: pd.DataFrame
     latest_balance: pd.DataFrame
     warnings: list[str] = field(default_factory=list)
+    data_source: str = "Yahoo Finance via yfinance"
 
 
 def n(value: Any) -> float | None:
@@ -194,50 +197,82 @@ def category_from(info: dict, symbol: str) -> str:
 def fetch_snapshot(market: str, ticker: str) -> Snapshot:
     config = MARKETS[market]
     symbol = resolve_symbol(market, ticker)
-    stock = yf.Ticker(symbol)
-    try:
-        info = stock.get_info()
-    except Exception as error:
-        raise ValueError("Yahoo Finance could not return company details. Try again later.") from error
-    if not info or (info.get("quoteType") and info.get("quoteType") != "EQUITY"):
-        raise ValueError("Ticker not found or does not represent an individual listed share.")
 
-    prices = stock.history(period="1mo", interval="1d", auto_adjust=False)
-    if prices is None or prices.empty or "Close" not in prices:
-        raise ValueError("Could not obtain a recent market closing price.")
+    # Use a licensed fundamental-data API when configured; Yahoo is a fallback.
+    provider_error = None
+    if fmp_provider.configured():
+        try:
+            return fmp_provider.load(market, symbol, config, Snapshot, category_from)
+        except Exception as exc:
+            provider_error = str(exc)
+
+    stock = yf.Ticker(symbol)
+    warnings = []
+    try:
+        info = stock.get_info() or {}
+    except Exception:
+        info = {}
+        warnings.append("Yahoo company profile unavailable; attempting share price and financial statements independently.")
+
+    if info.get("quoteType") and info["quoteType"] != "EQUITY":
+        raise ValueError("Ticker is not an individual listed share.")
+
+    try:
+        prices = stock.history(period="1mo", interval="1d", auto_adjust=False)
+    except Exception:
+        prices = pd.DataFrame()
+    if prices.empty or "Close" not in prices or prices["Close"].dropna().empty:
+        provider_note = f" Backup API: {provider_error}" if provider_error else ""
+        raise ValueError(
+            "Yahoo Finance is blocking price data from this Streamlit Cloud server, "
+            "or the ticker is not covered. For reliable cloud access configure "
+            "an authorised FMP_API_KEY in Streamlit App Secrets; FMP free plans "
+            "may only cover US stocks." + provider_note
+        )
     close = prices["Close"].dropna()
-    if len(close) == 0 or n(close.iloc[-1]) is None or float(close.iloc[-1]) <= 0:
-        raise ValueError("No usable current closing price.")
+    if n(close.iloc[-1]) is None or float(close.iloc[-1]) <= 0:
+        raise ValueError("No usable closing price.")
     price = float(close.iloc[-1])
     price_date = str(pd.Timestamp(close.index[-1]).date())
     age = (datetime.now(timezone.utc).date() - pd.Timestamp(close.index[-1]).date()).days
     if age > 10:
         raise ValueError("The most recent available closing price is stale (>10 days).")
 
-    currency = info.get("currency")
-    financial_currency = info.get("financialCurrency")
-    if currency != config["currency"]:
-        raise ValueError("Stock price currency does not match the selected market.")
-    if financial_currency and financial_currency != currency:
-        raise ValueError("Financial statements and stock price use different currencies; conversion is not automated.")
+    def fast(key):
+        try:
+            return stock.fast_info.get(key)
+        except Exception:
+            return None
 
-    shares = n(info.get("sharesOutstanding"))
-    cap = n(info.get("marketCap"))
-    warnings = []
+    currency = info.get("currency") or fast("currency")
+    financial_currency = info.get("financialCurrency")
+    if currency is not None and currency != config["currency"]:
+        raise ValueError("Stock price currency does not match selected market.")
+    if financial_currency and currency and financial_currency != currency:
+        raise ValueError("Financial statements and stock price use different currencies.")
+    if currency is None:
+        currency = config["currency"]
+        warnings.append("Currency inferred from selected market; not independently confirmed.")
+
+    shares = first(info.get("sharesOutstanding"), fast("shares"))
+    cap = first(info.get("marketCap"), fast("market_cap"))
     if not shares or shares <= 0:
         if cap and cap > 0:
             shares = cap / price
-            warnings.append("Share count inferred from market capitalization and current price.")
+            warnings.append("Share count inferred from market capitalization and price.")
         else:
-            raise ValueError("Shares outstanding and market capitalization are unavailable.")
+            raise ValueError(
+                "Yahoo blocked share count and market cap. A licensed provider is required "
+                "for valuation. No unsupported price is produced."
+            )
     if cap and cap > 0 and abs(shares * price / cap - 1) > .20:
-        raise ValueError("Price, market capitalization and share count are inconsistent; possible ADR or corporate-action mismatch.")
+        raise ValueError("Share price and market capitalization disagree.")
     if info.get("beta") is None:
-        warnings.append("Beta unavailable: assumed 1.0 in the cost-of-capital calculation.")
+        warnings.append("Beta unavailable: assumed 1.0 for the cost-of-capital calculation.")
     if market in {"S&P 500", "DAX"}:
         warnings.append("Index membership is not verified; ticker lookup only.")
-    if market == "NASDAQ":
-        exch = str(info.get("exchange", "")).upper()
+    if market == "NASDAQ" and info.get("exchange"):
+        exch = str(info["exchange"]).upper()
         if exch not in {"NMS", "NGM", "NCM", "NASDAQ", "NAS"}:
             warnings.append("NASDAQ exchange listing could not be independently verified.")
 
@@ -246,11 +281,18 @@ def fetch_snapshot(market: str, ticker: str) -> Snapshot:
     trailing_income = get_statement(stock, "get_income_stmt", "trailing")
     quarterly_balance = get_statement(stock, "get_balance_sheet", "quarterly")
     if annual_income.empty and trailing_income.empty:
-        raise ValueError("No financial income statements were returned.")
+        provider_note = f" Backup API: {provider_error}" if provider_error else ""
+        raise ValueError(
+            "Yahoo returned a price but blocked the financial statements. "
+            "Fair value requires verified fundamentals from a compatible provider."
+            + provider_note
+        )
     if not annual_income.empty:
         newest_date = pd.to_datetime(annual_income.columns).max()
         if (pd.Timestamp.now() - newest_date).days > 650:
             raise ValueError("Annual financial statements are too old for an automated valuation.")
+    if not info:
+        warnings.append("Company industry classification is unavailable, so any classification is provisional.")
     return Snapshot(
         symbol=symbol,
         name=str(info.get("longName") or info.get("shortName") or symbol),
@@ -428,6 +470,8 @@ def justified_pb_value(s: Snapshot, f: dict, m: dict, c: dict, ke: float) -> flo
 
 
 def get_peer_multiples(s: Snapshot, market: str) -> tuple[dict, int]:
+    if s.data_source != "Yahoo Finance via yfinance" or s.industry == "Unavailable":
+        return {}, 0
     if s.category == "Conglomerate":
         s.warnings.append("SOTP for conglomerates is unavailable; no unrelated segment peers are blended into the value.")
         return {}, 0
@@ -539,4 +583,4 @@ def calculate(market: str, ticker: str) -> dict:
             "peer_count": peer_count, "assumptions": {k: v for k, v in details.items() if k != "Forecast"},
             "forecast": details.get("Forecast", []), "warnings": list(dict.fromkeys(s.warnings)),
             "asof_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-            "data_source": "Yahoo Finance via yfinance"}
+            "data_source": s.data_source}
