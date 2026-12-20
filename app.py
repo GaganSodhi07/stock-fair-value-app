@@ -47,12 +47,28 @@ if submitted:
             except Exception as exc:
                 st.session_state.pop("valuation_result", None)
                 st.error("Could not calculate fair value.")
-                st.info(
-                    "Yahoo Finance is rate-limiting this server. To avoid cloud IP blocking, "
-                    "configure an authorised FMP_API_KEY in Streamlit App Settings → Secrets. "
-                    "Your FMP subscription must support your chosen exchange and financial statements. "
-                    "Without access to an adequate data provider, no fair value can be calculated."
-                )
+                message = str(exc)
+                if "FMP_PLAN_RESTRICTED" in message or "HTTP 402" in message:
+                    st.info(
+                        "Your FMP API key is configured, but your subscription does not "
+                        "include this stock or financial-data endpoint (HTTP 402: Payment Required). "
+                        "This is a provider plan restriction, not a Python calculation error. "
+                        "Verify the coverage of the requested exchange and the income-statement, "
+                        "balance-sheet, profile and quote endpoints before upgrading. "
+                        "The FMP free tier typically does not cover NSE/BSE equities."
+                    )
+                elif "FMP_AUTH_ERROR" in message:
+                    st.info("FMP rejected API authorization. Check the Streamlit Secrets key and provider account.")
+                elif "FMP_RATE_LIMIT" in message:
+                    st.info("FMP request quota has been reached. Check your FMP dashboard usage.")
+                elif "YFRateLimitError" in message or "Too Many Requests" in message:
+                    st.info(
+                        "Yahoo Finance blocked this Streamlit Cloud server (HTTP 429). "
+                        "A financial-data provider with appropriate API access is required. "
+                        "Repeated retries cannot reliably remove a server-wide block."
+                    )
+                else:
+                    st.info("Financial data could not be retrieved or validated; no fair price was invented.")
                 st.caption(f"Technical detail: {type(exc).__name__}: {str(exc)[:350]}")
             else:
                 st.session_state["valuation_result"] = result
