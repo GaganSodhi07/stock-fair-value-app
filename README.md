@@ -8,6 +8,34 @@ Yahoo Finance frequently returns HTTP 429 (Too Many Requests) from shared cloud 
 
 ## Reliable hosted deployment — API key
 
+## IndianAPI (NSE / BSE): FREE key setup
+
+IndianAPI is used **first** for NSE/BSE when an `INDIANAPI_KEY` secret is present.
+In Streamlit Community Cloud, open **Manage app → Settings → Secrets** and add:
+
+```toml
+INDIANAPI_KEY = "PASTE_YOUR_INDIANAPI_KEY_HERE"
+```
+
+Free and Hobby plans normally use `https://stock.indianapi.in` automatically.
+For Developer, Growth Analyst or Pro plans, also add the host that matches
+your subscription:
+
+```toml
+INDIANAPI_BASE_URL = "https://dev.indianapi.in"
+```
+
+Your FMP key can stay for US stocks, and does not need to be deleted.
+Never reveal either secret in GitHub or chat.
+
+IndianAPI stock statements may only contain one annual fiscal period for some
+companies. If the original valuation requires more years than the API provides,
+the app will stop with an explicit missing-history error instead of fabricating
+years or calling the output a reliable fair value. Quote values may be delayed.
+We have not yet verified access to live IndianAPI responses with your private key.
+
+## Other provider: FMP
+
 The app now supports [Financial Modeling Prep](https://site.financialmodelingprep.com/developer/docs/quickstart) (FMP) as a licensed data provider. Configure an appropriate subscription with market coverage for **your exchange and financial statements**. FMP free access is generally for US listings; **NSE/BSE support may require an eligible paid international plan**. Verify coverage and public-display licensing before purchasing.
 
 1. Obtain an FMP API key.
