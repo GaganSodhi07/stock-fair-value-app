@@ -3,6 +3,7 @@
 No valuation formula, sector weighting or peer-selection method is reimplemented
 here. The source of truth is intelligent_stock_valuation_engine.py.
 """
+import os
 import pandas as pd
 import streamlit as st
 from intelligent_stock_valuation_engine import MARKET_CONFIG, valuation_engine
@@ -15,6 +16,13 @@ h1 {letter-spacing: -.04em; font-weight: 750;}
 .fine {color: #71717a; font-size: .83rem; margin-top: 2rem; text-align: right;}
 </style>
 """, unsafe_allow_html=True)
+
+try:
+    _api_key = st.secrets.get("FMP_API_KEY", "")
+except Exception:
+    _api_key = ""
+if _api_key:
+    os.environ["FMP_API_KEY"] = str(_api_key)
 
 st.title("Stock Fair Value")
 st.caption("Original Intelligent Stock Valuation Engine · Sector-adaptive, 10-year valuation model")
@@ -40,10 +48,10 @@ if submitted:
                 st.session_state.pop("valuation_result", None)
                 st.error("Could not calculate fair value.")
                 st.info(
-                    "The original model depends on Yahoo Finance. Its API may block "
-                    "requests from shared Streamlit Cloud servers, even for valid tickers. "
-                    "If this happens for all stocks, it is a data-provider access problem—not "
-                    "a fair-value calculation. The model will not invent missing data."
+                    "Yahoo Finance is rate-limiting this server. To avoid cloud IP blocking, "
+                    "configure an authorised FMP_API_KEY in Streamlit App Settings → Secrets. "
+                    "Your FMP subscription must support your chosen exchange and financial statements. "
+                    "Without access to an adequate data provider, no fair value can be calculated."
                 )
                 st.caption(f"Technical detail: {type(exc).__name__}: {str(exc)[:350]}")
             else:
@@ -80,4 +88,4 @@ if "valuation_result" in st.session_state:
         "point-in-time historical backtest."
     )
 
-st.markdown("<div class='fine'>Powered by the original Intelligent Stock Valuation Engine · Educational use</div>", unsafe_allow_html=True)
+st.markdown("<div class='fine'>PREPARE BY Gagan Sodhi, HTW Berlin, Germany</div>", unsafe_allow_html=True)
