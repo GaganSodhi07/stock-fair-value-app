@@ -140,3 +140,41 @@ def load(market, ticker, market_cfg, Snapshot, classify):
         latest_income=income, latest_balance=balance,
         warnings=notices, data_source="Financial Modeling Prep API"
     )
+
+
+def load_original_engine(symbol, config):
+    """Adapter: give FMP fundamentals to the user's unchanged Colab engine.
+
+    Changes only the data provider, not valuation formulas or weights.
+    """
+    from types import SimpleNamespace
+    from intelligent_stock_valuation_engine import classify_company, latest, first_valid
+
+    snap = load("", symbol, config, SimpleNamespace, classify_company)
+    income, balance = snap.annual_income, snap.annual_balance
+    if len(income.columns) < 3:
+        raise ProviderError("FMP provided fewer than 3 annual reporting periods.")
+
+    revenue = latest(income, "Total Revenue")
+    ebit = latest(income, "Operating Income", "EBIT")
+    ebitda = latest(income, "EBITDA")
+    earnings = latest(income, "Net Income Common Stockholders", "Net Income")
+    cash = latest(balance, "Cash Cash Equivalents And Short Term Investments",
+                  "Cash And Cash Equivalents")
+    debt = latest(balance, "Total Debt")
+    book = latest(balance, "Common Stock Equity", "Stockholders Equity")
+    minority = first_valid(latest(balance, "Minority Interest"), 0)
+    preferred = first_valid(latest(balance, "Preferred Stock"), 0)
+    if cash is None or debt is None:
+        raise ProviderError("FMP cash or debt missing; cannot calculate enterprise-to-equity bridge.")
+
+    return {
+        "stock": None, "info": snap.info, "symbol": symbol, "name": snap.name,
+        "sector": snap.sector, "industry": snap.industry, "category": snap.category,
+        "price": snap.price, "shares": snap.shares,
+        "market_cap": snap.price * snap.shares,
+        "revenue": revenue, "ebit": ebit, "ebitda": ebitda,
+        "net_income": earnings, "debt": debt, "cash": cash,
+        "preferred": preferred, "minority": minority, "book_equity": book,
+        "annual_income": income, "annual_balance": balance,
+    }
