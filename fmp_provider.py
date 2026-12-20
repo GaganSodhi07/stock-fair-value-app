@@ -29,7 +29,29 @@ def api(endpoint, symbol):
         r.raise_for_status()
         body = r.json()
     except requests.HTTPError as e:
-        raise ValueError(f"FMP returned HTTP {e.response.status_code}.") from e
+        status = e.response.status_code
+        if status == 402:
+            raise ValueError(
+                f"FMP_PLAN_RESTRICTED: The /stable/{endpoint} endpoint "
+                f"for {symbol} is not included in your FMP subscription (HTTP 402). "
+                "Your API key is being sent, but the requested market or endpoint "
+                "is not entitled on this plan. Verify coverage in your FMP dashboard. "
+                "A free plan generally does not cover Indian NSE/BSE stocks."
+            ) from e
+        if status in (401, 403):
+            raise ValueError(
+                f"FMP_AUTH_ERROR: FMP rejected credentials or authorization "
+                f"for /stable/{endpoint} (HTTP {status}). Check your key and plan."
+            ) from e
+        if status == 429:
+            raise ValueError(
+                f"FMP_RATE_LIMIT: FMP rate limit reached on "
+                f"/stable/{endpoint} (HTTP 429). Check your request quota."
+            ) from e
+        raise ValueError(
+            f"FMP_DATA_ERROR: FMP returned HTTP {status} "
+            f"for /stable/{endpoint}, symbol {symbol}."
+        ) from e
     except (requests.RequestException, ValueError) as e:
         raise ValueError(f"FMP retrieval failed: {type(e).__name__}.") from e
     if isinstance(body, dict):
@@ -153,7 +175,7 @@ def load_original_engine(symbol, config):
     snap = load("", symbol, config, SimpleNamespace, classify_company)
     income, balance = snap.annual_income, snap.annual_balance
     if len(income.columns) < 3:
-        raise ProviderError("FMP provided fewer than 3 annual reporting periods.")
+        raise ValueError("FMP provided fewer than 3 annual reporting periods.")
 
     revenue = latest(income, "Total Revenue")
     ebit = latest(income, "Operating Income", "EBIT")
@@ -166,7 +188,7 @@ def load_original_engine(symbol, config):
     minority = first_valid(latest(balance, "Minority Interest"), 0)
     preferred = first_valid(latest(balance, "Preferred Stock"), 0)
     if cash is None or debt is None:
-        raise ProviderError("FMP cash or debt missing; cannot calculate enterprise-to-equity bridge.")
+        raise ValueError("FMP cash or debt missing; cannot calculate enterprise-to-equity bridge.")
 
     return {
         "stock": None, "info": snap.info, "symbol": symbol, "name": snap.name,
