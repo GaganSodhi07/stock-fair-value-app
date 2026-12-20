@@ -40,7 +40,7 @@ if submitted:
         except Exception as exc:
             st.session_state.pop("result", None)
             st.error(f"Valuation unavailable: {exc}")
-            st.info("Confirm the Yahoo Finance ticker and try again. Some stocks have insufficient public financial data.")
+            st.info("Yahoo Finance often blocks shared cloud IP addresses. For reliable access, set an authorised FMP_API_KEY in Streamlit App Secrets (the FMP free tier typically covers US stocks only). No fair price is fabricated when data is unavailable.")
 
 if "result" in st.session_state:
     r = st.session_state["result"]
@@ -51,9 +51,9 @@ if "result" in st.session_state:
     st.markdown("**VALUATION RESULT · PRICE PER SHARE**")
     a, b = st.columns(2)
     a.metric("Estimated fair value", f"{code}{r['fair_value']:,.2f}", help="Model-based estimate, not a guaranteed market price.")
-    b.metric("Latest available closing price", f"{code}{r['latest_close']:,.2f}", help=f"Daily closing price dated {r['price_date']}; not a live quote.")
+    b.metric("Latest available share price", f"{code}{r['latest_close']:,.2f}", help=f"Price dated {r['price_date']}; quote delay depends on provider.")
     st.metric("Fair value vs latest close", f"{r['upside_pct']:+.1f}%", help="Fair value divided by closing price, minus 1. Not a return forecast.")
-    st.caption(f"Close date: {r['price_date']} · Financial data: {r['data_source']} · Calculated {r['asof_utc']}")
+    st.caption(f"Price date: {r['price_date']} · Financial data: {r['data_source']} · Calculated {r['asof_utc']}")
 
     with st.expander("How the fair value was calculated", expanded=True):
         st.write("The model values the business using methods applicable to its industry, then combines the usable estimates using predefined sector weights.")
@@ -80,6 +80,6 @@ if "result" in st.session_state:
             st.write("• " + warning)
         st.write("Intrinsically calculated estimates and peer-relative values are not interchangeable. Sector weights are heuristic and have not been backtested.")
         st.write("A conglomerate needs proper segment-level SOTP for a rigorous valuation; a financial firm requires careful regulatory and capital analysis.")
-        st.write("Free Yahoo Finance data can be delayed, incomplete or rate-limited. The model does not place trades or provide personalized investment advice.")
+        st.write("Yahoo Finance data can be delayed, incomplete or blocked by Streamlit Cloud. A separate licensed API may be required. The model does not place trades or provide personalized investment advice.")
 
 st.markdown("<div class='footer'>Research prototype · No investment recommendation</div>", unsafe_allow_html=True)
