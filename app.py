@@ -1,85 +1,83 @@
-"""Streamlit frontend: two inputs only (market and ticker)."""
+"""Streamlit interface for the user's ORIGINAL Colab valuation engine.
 
+No valuation formula, sector weighting or peer-selection method is reimplemented
+here. The source of truth is intelligent_stock_valuation_engine.py.
+"""
 import pandas as pd
 import streamlit as st
-from valuation import MARKETS, calculate
+from intelligent_stock_valuation_engine import MARKET_CONFIG, valuation_engine
 
-st.set_page_config(page_title="Fair Value | Stock Valuation", page_icon="📈", layout="centered")
-
+st.set_page_config(page_title="Stock Fair Value", page_icon="📈", layout="centered")
 st.markdown("""
 <style>
-.block-container {max-width: 950px; padding-top: 2.2rem; padding-bottom: 2rem;}
-[data-testid="stAppViewContainer"] {background: #fcfcfd;}
-h1, h2, h3 {letter-spacing: -.035em;}
-.hero {border: 1px solid #e4e4e7; border-radius: 16px; padding: 1.3rem 1.5rem; background: white; margin: 1rem 0;}
-.muted {color: #71717a; font-size: .94rem;}
-.footer {color: #92929d; font-size: .78rem; text-align: right; margin-top: 3rem;}
+.block-container {max-width: 900px; padding-top: 2rem;}
+h1 {letter-spacing: -.04em; font-weight: 750;}
+.fine {color: #71717a; font-size: .83rem; margin-top: 2rem; text-align: right;}
 </style>
 """, unsafe_allow_html=True)
 
 st.title("Stock Fair Value")
-st.caption("Sector-adaptive valuation · 10-year DCF, residual income and same-industry comparisons")
+st.caption("Original Intelligent Stock Valuation Engine · Sector-adaptive, 10-year valuation model")
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def cached_calculation(market: str, ticker: str) -> dict:
-    return calculate(market, ticker)
+@st.cache_data(ttl=1800, show_spinner=False)
+def compute(market: str, ticker: str) -> dict:
+    # Runs exactly the same calculation function as the supplied notebook.
+    return valuation_engine(market, ticker)
 
-with st.form("valuation", border=True):
-    market = st.selectbox("1 · Select market", list(MARKETS), index=0)
-    ticker = st.text_input("2 · Enter stock ticker", placeholder="e.g. RELIANCE, MSFT, NVDA, SAP")
+with st.form("fair_value_form"):
+    market = st.selectbox("1 · Select market", list(MARKET_CONFIG.keys()))
+    ticker = st.text_input("2 · Enter stock ticker", placeholder="RELIANCE, HINDCOPPER, NVDA")
     submitted = st.form_submit_button("Calculate fair value", type="primary", use_container_width=True)
 
 if submitted:
     if not ticker.strip():
-        st.warning("Enter a stock ticker to continue.")
+        st.warning("Enter a stock ticker.")
     else:
-        try:
-            with st.spinner("Retrieving financial statements and estimating fair value…"):
-                st.session_state["result"] = cached_calculation(market, ticker.strip().upper())
-            st.session_state["selected"] = (market, ticker.strip().upper())
-        except Exception as exc:
-            st.session_state.pop("result", None)
-            st.error(f"Valuation unavailable: {exc}")
-            st.info("Yahoo Finance often blocks shared cloud IP addresses. For reliable access, set an authorised FMP_API_KEY in Streamlit App Secrets (the FMP free tier typically covers US stocks only). No fair price is fabricated when data is unavailable.")
+        with st.spinner("Fetching financial data and calculating fair value…"):
+            try:
+                result = compute(market, ticker.strip().upper())
+            except Exception as exc:
+                st.session_state.pop("valuation_result", None)
+                st.error("Could not calculate fair value.")
+                st.info(
+                    "The original model depends on Yahoo Finance. Its API may block "
+                    "requests from shared Streamlit Cloud servers, even for valid tickers. "
+                    "If this happens for all stocks, it is a data-provider access problem—not "
+                    "a fair-value calculation. The model will not invent missing data."
+                )
+                st.caption(f"Technical detail: {type(exc).__name__}: {str(exc)[:350]}")
+            else:
+                st.session_state["valuation_result"] = result
 
-if "result" in st.session_state:
-    r = st.session_state["result"]
-    code = {"INR": "₹", "USD": "$", "EUR": "€"}.get(r["currency"], r["currency"] + " ")
-    st.markdown(f"### {r['name']}")
-    st.caption(f"{r['ticker']}  ·  {r['category']}  ·  {r['industry']}")
+if "valuation_result" in st.session_state:
+    r = st.session_state["valuation_result"]
+    currency = r["currency"]
+    name = r["company"]
+    fair = float(r["fair_value"])
+    price = float(r["current_price"])
+    st.subheader(name)
+    st.caption(f"{r['ticker']} · {r['category']}")
+    left, right = st.columns(2)
+    left.metric("Estimated fair value", f"{currency}{fair:,.2f}")
+    right.metric("Provider's current price", f"{currency}{price:,.2f}")
+    if price > 0:
+        st.metric("Fair value vs provider's price", f"{(fair / price - 1) * 100:+.2f}%")
+    with st.expander("Valuation method breakdown", expanded=True):
+        methods = r["methods"]
+        rows = []
+        for method, item in methods.items():
+            rows.append({
+                "Method": method.replace("_", " "),
+                "Fair price": f"{currency}{item['value']:,.2f}",
+                "Applied weight": f"{item['weight']:.0%}",
+            })
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.caption(f"WACC: {r['wacc']:.2%} · Cost of equity: {r['cost_of_equity']:.2%}")
+    st.warning(
+        "Research estimate only. The original notebook uses fixed risk-free rates, "
+        "risk premiums, assumptions and heuristic weights. Values depend heavily on "
+        "available Yahoo Finance data and have not been validated against a "
+        "point-in-time historical backtest."
+    )
 
-    st.markdown("**VALUATION RESULT · PRICE PER SHARE**")
-    a, b = st.columns(2)
-    a.metric("Estimated fair value", f"{code}{r['fair_value']:,.2f}", help="Model-based estimate, not a guaranteed market price.")
-    b.metric("Latest available share price", f"{code}{r['latest_close']:,.2f}", help=f"Price dated {r['price_date']}; quote delay depends on provider.")
-    st.metric("Fair value vs latest close", f"{r['upside_pct']:+.1f}%", help="Fair value divided by closing price, minus 1. Not a return forecast.")
-    st.caption(f"Price date: {r['price_date']} · Financial data: {r['data_source']} · Calculated {r['asof_utc']}")
-
-    with st.expander("How the fair value was calculated", expanded=True):
-        st.write("The model values the business using methods applicable to its industry, then combines the usable estimates using predefined sector weights.")
-        frame = pd.DataFrame(r["breakdown"])
-        frame["Fair value"] = frame["Fair value"].map(lambda x: f"{code}{x:,.2f}")
-        frame["Applied weight"] = frame["Applied weight"].map(lambda x: f"{x:.0%}")
-        st.dataframe(frame, hide_index=True, use_container_width=True)
-        st.caption(f"Original method-weight coverage before redistribution: {r['coverage_pct']:.0f}% · Qualified same-industry peer count: {r['peer_count']}")
-        st.caption(f"Discount rates — WACC: {r['wacc_pct']:.2f}% · Cost of equity: {r['cost_of_equity_pct']:.2f}%")
-        if r["assumptions"]:
-            st.markdown("**DCF assumptions**")
-            display_assumptions = {}
-            for key, value in r["assumptions"].items():
-                if value is None:
-                    continue
-                if key in {"Revenue growth", "Normalized EBIT margin", "Terminal ROIC", "Terminal growth", "Terminal value contribution"}:
-                    display_assumptions[key] = f"{value:.2%}"
-                else:
-                    display_assumptions[key] = f"{value:.2f}"
-            st.table(pd.DataFrame(list(display_assumptions.items()), columns=["Assumption", "Value"]))
-
-    with st.expander("Data quality and important limitations", expanded=False):
-        for warning in r["warnings"]:
-            st.write("• " + warning)
-        st.write("Intrinsically calculated estimates and peer-relative values are not interchangeable. Sector weights are heuristic and have not been backtested.")
-        st.write("A conglomerate needs proper segment-level SOTP for a rigorous valuation; a financial firm requires careful regulatory and capital analysis.")
-        st.write("Yahoo Finance data can be delayed, incomplete or blocked by Streamlit Cloud. A separate licensed API may be required. The model does not place trades or provide personalized investment advice.")
-
-st.markdown("<div class='footer'>Research prototype · No investment recommendation</div>", unsafe_allow_html=True)
+st.markdown("<div class='fine'>Powered by the original Intelligent Stock Valuation Engine · Educational use</div>", unsafe_allow_html=True)
